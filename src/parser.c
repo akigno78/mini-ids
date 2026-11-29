@@ -1,44 +1,80 @@
-/*
- * parser.c - ETAPE 1 : le "Lecteur"
- * Ouvre le log, lit ligne par ligne, remplit des LogEntry.
- *
- * Formats a reconnaitre (auth.log / sshd) :
- *   Nov 12 08:05:02 srv sshd[2001]: Failed password for root from 203.0.113.45 port 40001 ssh2
- *   Nov 12 08:10:00 srv sshd[3001]: Failed password for invalid user admin from 198.51.100.7 port 41000 ssh2
- *   Nov 12 08:00:01 srv sshd[1001]: Accepted password for alice from 192.168.1.10 port 51000 ssh2
- */
+/* parser.c - Etape 1 : lecture du fichier de log */
 #include <stdio.h>
 #include <string.h>
 #include "ids.h"
 
 int parse_line(const char *line, int line_no, LogEntry *out)
 {
-    /* TODO (Lecteur) :
-     *  1. copier les 15 premiers caracteres dans out->timestamp
-     *  2. chercher "Failed password" / "Accepted" avec strstr()
-     *  3. detecter "invalid user" => EVT_LOGIN_INVALID
-     *  4. extraire le user (apres "for " ou "invalid user ") et l'IP (apres "from ")
-     *     -> sscanf ou strtok, au choix
-     *  5. retourner 1 si la ligne est utile, 0 sinon
-     */
-    (void)line; (void)line_no; (void)out;
-    return 0;
+    const char *pos;
+    int failed = 0;
+    int accepted = 0;
+    int invalid = 0;
+
+    if (strstr(line, "Failed password") != NULL)
+        failed = 1;
+    if (strstr(line, "Accepted") != NULL)
+        accepted = 1;
+
+    /* si c'est pas une connexion on s'en fiche */
+    if (failed == 0 && accepted == 0)
+        return 0;
+
+    if (strstr(line, "invalid user") != NULL)
+        invalid = 1;
+
+    out->line_no = line_no;
+
+    /* la date c'est les 15 premiers caracteres */
+    strncpy(out->timestamp, line, 15);
+    out->timestamp[15] = '\0';
+
+    /* type de l'evenement */
+    if (accepted)
+        out->type = EVT_LOGIN_OK;
+    else if (invalid)
+        out->type = EVT_LOGIN_INVALID;
+    else
+        out->type = EVT_LOGIN_FAILED;
+
+    /* le user : apres "invalid user " ou apres " for " */
+    if (invalid) {
+        pos = strstr(line, "invalid user ");
+        pos = pos + 13;
+    } else {
+        pos = strstr(line, " for ");
+        if (pos == NULL)
+            return 0;
+        pos = pos + 5;
+    }
+    if (sscanf(pos, "%31s", out->user) != 1)
+        return 0;
+
+    /* l'ip : apres " from " */
+    pos = strstr(line, " from ");
+    if (pos == NULL)
+        return 0;
+    pos = pos + 6;
+    if (sscanf(pos, "%45s", out->ip) != 1)
+        return 0;
+
+    return 1;
 }
 
 int parse_log_file(const char *path, LogEntry *entries, int max)
 {
     FILE *f = fopen(path, "r");
-    if (!f) {
+    char line[MAX_LINE_LEN];
+    int count = 0;
+    int line_no = 0;
+
+    if (f == NULL) {
         perror(path);
         return -1;
     }
 
-    char line[MAX_LINE_LEN];
-    int count = 0, line_no = 0;
-
-    while (fgets(line, sizeof line, f) && count < max) {
+    while (fgets(line, sizeof(line), f) != NULL && count < max) {
         line_no++;
-        if (parse_line(line, line_no, &entries[count]))
+        if (parse_line(line, line_no, &entries[count]) == 1)
             count++;
     }
 
