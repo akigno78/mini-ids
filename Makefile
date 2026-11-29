@@ -13,7 +13,7 @@ src/%.o: src/%.c include/ids.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 demo: $(TARGET)
-	./$(TARGET) logs/auth_demo.log
+	./$(TARGET) logs/auth_demo.log || true
 
 clean:
 	rm -f $(OBJ) $(TARGET)
